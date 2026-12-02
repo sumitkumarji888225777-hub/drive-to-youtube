@@ -1,6 +1,7 @@
 import json
 import os
 import random
+import re
 import tempfile
 import time
 from collections import deque
@@ -102,32 +103,67 @@ def list_all_videos_recursive(drive_service, root_folder_id: str) -> list[dict]:
                 if not target_id:
                     continue
                 if target_mime == FOLDER_MIME:
-                    next_prefix = f"{prefix}{name}/"
-                    queue.append((target_id, next_prefix))
+                    queue.append((target_id, f"{prefix}{name}/"))
                 elif target_mime.startswith("video/"):
                     videos.append(
                         {
                             "id": target_id,
                             "name": name,
                             "path": f"{prefix}{name}",
+                            "folder": prefix.strip("/"),
                             "mimeType": target_mime,
                         }
                     )
             elif mime == FOLDER_MIME:
-                next_prefix = f"{prefix}{name}/"
-                queue.append((item["id"], next_prefix))
+                queue.append((item["id"], f"{prefix}{name}/"))
             elif mime.startswith("video/"):
                 videos.append(
                     {
                         "id": item["id"],
                         "name": name,
                         "path": f"{prefix}{name}",
+                        "folder": prefix.strip("/"),
                         "mimeType": mime,
                     }
                 )
 
     print(f"Scanned {len(visited_folders)} folder(s), found {len(videos)} video(s).")
     return videos
+
+
+def build_title_and_description(video: dict, upload_number: int) -> tuple[str, str, list[str]]:
+    stem = Path(video["name"]).stem
+    folder_name = video.get("folder", "").split("/")[-1].strip()
+
+    # Clean up raw auto-generated names like gemini_generated_video_0b92f25b or VID_2026...
+    is_auto_name = bool(
+        re.match(r"^(gemini_generated_video|vid|img|pxl|screen_recording|video)[_-]?[a-f0-9_-]*$", stem, re.I)
+    )
+
+    if is_auto_name:
+        if folder_name:
+            base_title = f"{folder_name} #{upload_number}"
+        else:
+            base_title = f"Watch Till The End! #{upload_number}"
+    else:
+        cleaned = re.sub(r"[_-]+", " ", stem).strip()
+        cleaned = re.sub(r"\s+", " ", cleaned)
+        base_title = cleaned.title()
+
+    title = f"{base_title} #Shorts"[:100]
+
+    topic_line = f"Category: {folder_name}\n\n" if folder_name else ""
+    description = (
+        f"{base_title}\n\n"
+        f"{topic_line}"
+        "Enjoyed this video? Hit Like, Share with friends, and Subscribe for a brand new video every day at 6 PM!\n\n"
+        "#Shorts #Trending #Viral #DailyVideo"
+    )
+    tags = ["Shorts", "Trending", "Viral", "DailyVideo"]
+    if folder_name:
+        tags.append(folder_name)
+
+    return title, description, tags
 
 
 def download_drive_file(drive_service, file_id: str, dest_path: Path) -> None:
@@ -141,14 +177,21 @@ def download_drive_file(drive_service, file_id: str, dest_path: Path) -> None:
                 print(f"Downloading: {int(status.progress() * 100)}%")
 
 
-def upload_to_youtube(youtube_service, file_path: Path, title: str, privacy_status: str = "unlisted") -> str:
-    clean_title = Path(title).stem[:100] or "Uploaded Video"
+def upload_to_youtube(
+    youtube_service,
+    file_path: Path,
+    title: str,
+    description: str,
+    tags: list[str],
+    privacy_status: str = "unlisted",
+) -> str:
     category_id = os.environ.get("YT_CATEGORY_ID", "22")
 
     body = {
         "snippet": {
-            "title": clean_title,
-            "description": f"Uploaded automatically from Google Drive ({title}).",
+            "title": title[:100],
+            "description": description[:5000],
+            "tags": tags,
             "categoryId": category_id,
         },
         "status": {
@@ -193,7 +236,8 @@ def main():
     youtube_service = build("youtube", "v3", credentials=creds)
 
     state = load_state()
-    uploaded_ids = {item["drive_id"] for item in state.get("uploaded", [])}
+    uploaded_list = state.get("uploaded", [])
+    uploaded_ids = {item["drive_id"] for item in uploaded_list}
 
     videos = list_all_videos_recursive(drive_service, folder_id)
     next_video = next((v for v in videos if v["id"] not in uploaded_ids), None)
@@ -201,12 +245,21 @@ def main():
         print("All videos in the folder have already been uploaded. Nothing to do today.")
         return
 
-    print(f"Next video to upload: {next_video['path']} (ID: {next_video['id']})")
+    upload_number = len(uploaded_list) + 1
+    title, description, tags = build_title_and_description(next_video, upload_number)
+    print(f"Next video: {next_video['path']} -> Title: {title}")
 
     with tempfile.TemporaryDirectory() as tmpdir:
         local_path = Path(tmpdir) / Path(next_video["name"]).name
         download_drive_file(drive_service, next_video["id"], local_path)
-        video_id = upload_to_youtube(youtube_service, local_path, next_video["name"], privacy_status)
+        video_id = upload_to_youtube(
+            youtube_service,
+            local_path,
+            title,
+            description,
+            tags,
+            privacy_status,
+        )
 
     yt_url = f"https://youtu.be/{video_id}"
     print(f"Successfully uploaded! YouTube URL: {yt_url}")
@@ -216,6 +269,7 @@ def main():
             "drive_id": next_video["id"],
             "name": next_video["name"],
             "path": next_video["path"],
+            "youtube_title": title,
             "youtube_id": video_id,
             "youtube_url": yt_url,
             "privacy_status": privacy_status,
