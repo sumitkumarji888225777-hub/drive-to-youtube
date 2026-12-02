@@ -1,9 +1,9 @@
-import io
 import json
 import os
 import random
 import tempfile
 import time
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -15,6 +15,8 @@ from googleapiclient.http import MediaFileUpload, MediaIoBaseDownload
 
 DEFAULT_DRIVE_FOLDER_ID = "1RlPLcTKe4NUapchOEZd1J3nGBWpEyIs3"
 STATE_FILE = Path("uploaded.json")
+FOLDER_MIME = "application/vnd.google-apps.folder"
+SHORTCUT_MIME = "application/vnd.google-apps.shortcut"
 SCOPES = [
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/drive.readonly",
@@ -23,9 +25,9 @@ RETRIABLE_STATUS_CODES = [500, 502, 503, 504]
 
 
 def get_credentials() -> Credentials:
-    client_id = os.environ["YT_CLIENT_ID"]
-    client_secret = os.environ["YT_CLIENT_SECRET"]
-    refresh_token = os.environ["YT_REFRESH_TOKEN"]
+    client_id = os.environ["YT_CLIENT_ID"].strip()
+    client_secret = os.environ["YT_CLIENT_SECRET"].strip()
+    refresh_token = os.environ["YT_REFRESH_TOKEN"].strip()
 
     creds = Credentials(
         token=None,
@@ -49,18 +51,18 @@ def save_state(state: dict) -> None:
     STATE_FILE.write_text(json.dumps(state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-def list_drive_videos(drive_service, folder_id: str) -> list[dict]:
-    files = []
+def list_folder_children(drive_service, folder_id: str) -> list[dict]:
+    items = []
     page_token = None
-    query = f"'{folder_id}' in parents and mimeType contains 'video/' and trashed = false"
+    query = f"'{folder_id}' in parents and trashed = false"
 
     while True:
         response = (
             drive_service.files()
             .list(
                 q=query,
-                spaces="drive",
-                fields="nextPageToken, files(id, name, mimeType, size)",
+                corpora="allDrives",
+                fields="nextPageToken, files(id, name, mimeType, size, shortcutDetails)",
                 orderBy="name_natural",
                 pageSize=1000,
                 pageToken=page_token,
@@ -69,12 +71,63 @@ def list_drive_videos(drive_service, folder_id: str) -> list[dict]:
             )
             .execute()
         )
-        files.extend(response.get("files", []))
+        items.extend(response.get("files", []))
         page_token = response.get("nextPageToken")
         if not page_token:
             break
 
-    return files
+    return items
+
+
+def list_all_videos_recursive(drive_service, root_folder_id: str) -> list[dict]:
+    videos = []
+    visited_folders = set()
+    queue = deque([(root_folder_id, "")])
+
+    while queue:
+        current_id, prefix = queue.popleft()
+        if current_id in visited_folders:
+            continue
+        visited_folders.add(current_id)
+
+        children = list_folder_children(drive_service, current_id)
+        for item in children:
+            mime = item.get("mimeType", "")
+            name = item.get("name", "Untitled")
+
+            if mime == SHORTCUT_MIME:
+                details = item.get("shortcutDetails") or {}
+                target_id = details.get("targetId")
+                target_mime = details.get("targetMimeType", "")
+                if not target_id:
+                    continue
+                if target_mime == FOLDER_MIME:
+                    next_prefix = f"{prefix}{name}/"
+                    queue.append((target_id, next_prefix))
+                elif target_mime.startswith("video/"):
+                    videos.append(
+                        {
+                            "id": target_id,
+                            "name": name,
+                            "path": f"{prefix}{name}",
+                            "mimeType": target_mime,
+                        }
+                    )
+            elif mime == FOLDER_MIME:
+                next_prefix = f"{prefix}{name}/"
+                queue.append((item["id"], next_prefix))
+            elif mime.startswith("video/"):
+                videos.append(
+                    {
+                        "id": item["id"],
+                        "name": name,
+                        "path": f"{prefix}{name}",
+                        "mimeType": mime,
+                    }
+                )
+
+    print(f"Scanned {len(visited_folders)} folder(s), found {len(videos)} video(s).")
+    return videos
 
 
 def download_drive_file(drive_service, file_id: str, dest_path: Path) -> None:
@@ -142,18 +195,16 @@ def main():
     state = load_state()
     uploaded_ids = {item["drive_id"] for item in state.get("uploaded", [])}
 
-    videos = list_drive_videos(drive_service, folder_id)
-    print(f"Found {len(videos)} video(s) in Drive folder {folder_id}.")
-
+    videos = list_all_videos_recursive(drive_service, folder_id)
     next_video = next((v for v in videos if v["id"] not in uploaded_ids), None)
     if not next_video:
         print("All videos in the folder have already been uploaded. Nothing to do today.")
         return
 
-    print(f"Next video to upload: {next_video['name']} (ID: {next_video['id']})")
+    print(f"Next video to upload: {next_video['path']} (ID: {next_video['id']})")
 
     with tempfile.TemporaryDirectory() as tmpdir:
-        local_path = Path(tmpdir) / next_video["name"]
+        local_path = Path(tmpdir) / Path(next_video["name"]).name
         download_drive_file(drive_service, next_video["id"], local_path)
         video_id = upload_to_youtube(youtube_service, local_path, next_video["name"], privacy_status)
 
@@ -164,6 +215,7 @@ def main():
         {
             "drive_id": next_video["id"],
             "name": next_video["name"],
+            "path": next_video["path"],
             "youtube_id": video_id,
             "youtube_url": yt_url,
             "privacy_status": privacy_status,
