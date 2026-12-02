@@ -1,0 +1,46 @@
+name: Daily Drive to YouTube Upload
+
+on:
+  schedule:
+    # Runs every day at 03:30 UTC (09:00 AM IST)
+    - cron: "30 3 * * *"
+  workflow_dispatch: # Allows manual trigger anytime from GitHub Actions tab
+
+permissions:
+  contents: write
+
+jobs:
+  upload-one-video:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Upload next video from Drive to YouTube
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          DRIVE_FOLDER_ID: "1RlPLcTKe4NUapchOEZd1J3nGBWpEyIs3"
+          YT_PRIVACY_STATUS: "unlisted"
+        run: python upload.py
+
+      - name: Commit updated uploaded.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add uploaded.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Log uploaded video [skip ci]"
+            git push
+          else
+            echo "No new video uploaded; nothing to commit."
+          fi
