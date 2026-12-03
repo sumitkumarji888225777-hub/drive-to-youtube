@@ -3,7 +3,7 @@ name: Daily Drive to YouTube Upload
 on:
   schedule:
     # Runs every day at 12:30 UTC (06:00 PM IST)
-    - cron: "30 12 * * *"
+    - cron: "17 12 * * *"
   workflow_dispatch: # Allows manual trigger anytime from GitHub Actions tab
 
 permissions:
