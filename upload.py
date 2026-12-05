@@ -177,6 +177,50 @@ def download_drive_file(drive_service, file_id: str, dest_path: Path) -> None:
                 print(f"Downloading: {int(status.progress() * 100)}%")
 
 
+
+def generate_ai_metadata(file_path, fallback_title, fallback_desc, fallback_tags):
+    import base64, json, urllib.request
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return fallback_title, fallback_desc, fallback_tags
+    try:
+        data = Path(file_path).read_bytes()
+        if len(data) > 18 * 1024 * 1024:
+            return fallback_title, fallback_desc, fallback_tags
+        b64 = base64.b64encode(data).decode("utf-8")
+        prompt = (
+            "Watch this short video carefully. Write a catchy, funny, viral Hinglish/Hindi "
+            "YouTube Shorts title (max 85 chars, include #Shorts), an engaging 2-line Hinglish "
+            "description with hashtags, and 6-8 relevant tags. Return ONLY valid JSON with keys: "
+            "title, description, tags (array of strings)."
+        )
+        payload = json.dumps({
+            "contents": [{"parts": [
+                {"inline_data": {"mime_type": "video/mp4", "data": b64}},
+                {"text": prompt}
+            ]}]
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=90) as resp:
+            res = json.loads(resp.read().decode("utf-8"))
+        txt = res["candidates"][0]["content"]["parts"][0]["text"].strip()
+        if txt.startswith("```"):
+            txt = txt.split("\n", 1)[1].rsplit("```", 1)[0].strip()
+        meta = json.loads(txt)
+        return (
+            meta.get("title") or fallback_title,
+            meta.get("description") or fallback_desc,
+            meta.get("tags") or fallback_tags,
+        )
+    except Exception as e:
+        print(f"AI metadata fallback: {e}")
+        return fallback_title, fallback_desc, fallback_tags
+
 def upload_to_youtube(
     youtube_service,
     file_path: Path,
@@ -187,6 +231,7 @@ def upload_to_youtube(
 ) -> str:
     category_id = os.environ.get("YT_CATEGORY_ID", "22")
 
+    title, description, tags = generate_ai_metadata(file_path, title, description, tags)
     body = {
         "snippet": {
             "title": title[:100],
