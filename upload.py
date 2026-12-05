@@ -14,7 +14,7 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload, MediaIoBaseDownload
 
-DEFAULT_DRIVE_FOLDER_ID = "1RlPLcTKe4NUapchOEZd1J3nGBWpEyIs3"
+DEFAULT_DRIVE_FOLDER_ID = "1kW_h4LeGRlihB73Ce_OFsbCGMv5_PhQV"
 STATE_FILE = Path("uploaded.json")
 FOLDER_MIME = "application/vnd.google-apps.folder"
 SHORTCUT_MIME = "application/vnd.google-apps.shortcut"

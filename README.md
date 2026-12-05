@@ -1,6 +1,6 @@
 # Daily Google Drive to YouTube Unlisted Uploader
 
-Automatically picks **1 new video per day** from Google Drive folder `1RlPLcTKe4NUapchOEZd1J3nGBWpEyIs3`, uploads it to YouTube as **Unlisted**, and logs the upload in `uploaded.json` so no video is uploaded twice.
+Automatically picks **1 new video per day** from Google Drive folder `1kW_h4LeGRlihB73Ce_OFsbCGMv5_PhQV`, uploads it to YouTube as **Unlisted**, and logs the upload in `uploaded.json` so no video is uploaded twice.
 
 ## Setup Steps
 

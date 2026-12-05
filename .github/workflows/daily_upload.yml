@@ -29,7 +29,7 @@ jobs:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-          DRIVE_FOLDER_ID: "1RlPLcTKe4NUapchOEZd1J3nGBWpEyIs3"
+          DRIVE_FOLDER_ID: "1kW_h4LeGRlihB73Ce_OFsbCGMv5_PhQV"
           YT_PRIVACY_STATUS: "unlisted"
         run: python upload.py
 
